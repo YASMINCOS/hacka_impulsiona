@@ -1,0 +1,1334 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saude — Monitor de Sinais Vitais</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap');
+
+  :root {
+    --bg: #060a0f;
+    --surface: #0d1520;
+    --surface2: #111d2e;
+    --border: #1a2d42;
+    --text: #e2eaf5;
+    --muted: #5a7a99;
+    --accent: #00c8ff;
+
+    --verde: #00e676;
+    --amarelo: #ffd740;
+    --laranja: #ff6d00;
+    --vermelho: #ff1744;
+    --emergencia: #ff0066;
+
+    --font-mono: 'Space Mono', monospace;
+    --font-sans: 'DM Sans', sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ─── Scanline overlay ─── */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,200,255,0.015) 2px,
+      rgba(0,200,255,0.015) 4px
+    );
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  /* ─── Header ─── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 28px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .logo-pulse {
+    width: 36px;
+    height: 36px;
+    position: relative;
+  }
+
+  .logo-pulse svg {
+    width: 100%;
+    height: 100%;
+  }
+
+  .logo-text {
+    font-family: var(--font-mono);
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 3px;
+    color: var(--accent);
+    text-transform: uppercase;
+  }
+
+  .logo-sub {
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 1px;
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .ws-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 1px;
+  }
+
+  .ws-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: background 0.3s;
+  }
+
+  .ws-dot.connected { background: var(--verde); box-shadow: 0 0 8px var(--verde); animation: blink 2s infinite; }
+  .ws-dot.error { background: var(--vermelho); box-shadow: 0 0 8px var(--vermelho); }
+
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  .time-display {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--accent);
+    letter-spacing: 2px;
+  }
+
+  /* ─── Alert bar ─── */
+  #alert-bar {
+    display: none;
+    padding: 0 28px;
+    background: linear-gradient(90deg, #1a0010, #0d1520);
+    border-bottom: 1px solid rgba(255,0,102,0.3);
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height 0.4s ease;
+  }
+
+  #alert-bar.active {
+    display: block;
+    max-height: 200px;
+  }
+
+  .alert-item {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(255,0,102,0.1);
+    animation: slideIn 0.3s ease;
+  }
+
+  .alert-item:last-child { border-bottom: none; }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(-10px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  .alert-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 3px;
+    letter-spacing: 1px;
+    white-space: nowrap;
+  }
+
+  .badge-EMERGENCIA { background: var(--emergencia); color: #fff; animation: pulse-badge 0.8s infinite; }
+  .badge-URGENTE { background: var(--vermelho); color: #fff; }
+  .badge-AVISO { background: var(--amarelo); color: #000; }
+
+  @keyframes pulse-badge {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.6; }
+  }
+
+  .alert-msg { font-size: 13px; color: var(--text); flex: 1; }
+  .alert-leito { font-family: var(--font-mono); font-size: 11px; color: var(--accent); }
+  .alert-time { font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+
+  .btn-ack {
+    background: transparent;
+    border: 1px solid var(--muted);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 4px 10px;
+    border-radius: 3px;
+    cursor: pointer;
+    letter-spacing: 1px;
+    transition: all 0.2s;
+  }
+  .btn-ack:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ─── Layout ─── */
+  .main {
+    padding: 24px 28px;
+    max-width: 1600px;
+    margin: 0 auto;
+  }
+
+  /* ─── Stats bar ─── */
+  .stats-row {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 20px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .stat-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: var(--accent);
+    opacity: 0.5;
+  }
+
+  .stat-card.critico::before { background: var(--vermelho); opacity: 1; }
+  .stat-card.atencao::before { background: var(--laranja); opacity: 1; }
+
+  .stat-label {
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    font-family: var(--font-mono);
+    margin-bottom: 8px;
+  }
+
+  .stat-value {
+    font-family: var(--font-mono);
+    font-size: 32px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1;
+  }
+
+  .stat-value.red { color: var(--vermelho); }
+  .stat-value.orange { color: var(--laranja); }
+  .stat-value.green { color: var(--verde); }
+
+  /* ─── Section header ─── */
+  .section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+
+  .section-title {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    letter-spacing: 3px;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .filter-tabs {
+    display: flex;
+    gap: 4px;
+  }
+
+  .tab {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 5px 14px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    letter-spacing: 1px;
+    transition: all 0.2s;
+  }
+
+  .tab.active, .tab:hover {
+    background: var(--surface2);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* ─── Patient grid ─── */
+  #patients-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: 16px;
+    margin-bottom: 32px;
+  }
+
+  .patient-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    transition: transform 0.2s, border-color 0.3s;
+    cursor: pointer;
+    position: relative;
+  }
+
+  .patient-card:hover { transform: translateY(-2px); }
+
+  .patient-card.risco-CRITICO_VERMELHO,
+  .patient-card.risco-QUEDA_EMERGENCIA {
+    border-color: var(--vermelho);
+    box-shadow: 0 0 20px rgba(255,23,68,0.2);
+  }
+
+  .patient-card.risco-ALTO_LARANJA {
+    border-color: var(--laranja);
+    box-shadow: 0 0 15px rgba(255,109,0,0.15);
+  }
+
+  .patient-card.risco-MEDIO_AMARELO {
+    border-color: var(--amarelo);
+  }
+
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .patient-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .patient-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .patient-meta {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 1px;
+  }
+
+  .news2-badge {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 52px;
+  }
+
+  .news2-score {
+    font-family: var(--font-mono);
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .news2-label {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: 1px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .score-0  { color: var(--verde); }
+  .score-low { color: var(--verde); }
+  .score-mid { color: var(--amarelo); }
+  .score-high { color: var(--laranja); }
+  .score-crit { color: var(--vermelho); animation: pulse-text 1s infinite; }
+
+  @keyframes pulse-text {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+  }
+
+  .card-vitals {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1px;
+    background: var(--border);
+  }
+
+  .vital-cell {
+    background: var(--surface);
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    position: relative;
+  }
+
+  .vital-icon {
+    font-size: 14px;
+    margin-bottom: 2px;
+  }
+
+  .vital-val {
+    font-family: var(--font-mono);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1;
+  }
+
+  .vital-val.warn { color: var(--amarelo); }
+  .vital-val.crit { color: var(--vermelho); }
+
+  .vital-unit {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--muted);
+  }
+
+  .vital-name {
+    font-size: 9px;
+    color: var(--muted);
+    letter-spacing: 0.5px;
+  }
+
+  .card-footer {
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .risco-pill {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 1px;
+    padding: 3px 10px;
+    border-radius: 20px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  .pill-BAIXO_VERDE { background: rgba(0,230,118,0.1); color: var(--verde); border: 1px solid rgba(0,230,118,0.3); }
+  .pill-MEDIO_AMARELO { background: rgba(255,215,64,0.1); color: var(--amarelo); border: 1px solid rgba(255,215,64,0.3); }
+  .pill-ALTO_LARANJA { background: rgba(255,109,0,0.1); color: var(--laranja); border: 1px solid rgba(255,109,0,0.3); }
+  .pill-CRITICO_VERMELHO { background: rgba(255,23,68,0.15); color: var(--vermelho); border: 1px solid rgba(255,23,68,0.4); }
+  .pill-QUEDA_EMERGENCIA { background: rgba(255,0,102,0.2); color: var(--emergencia); border: 1px solid rgba(255,0,102,0.5); animation: pulse-text 0.6s infinite; }
+
+  .last-update {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  /* ─── Queda indicator ─── */
+  .queda-indicator {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: var(--emergencia);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    padding: 3px 8px;
+    border-radius: 3px;
+    letter-spacing: 1px;
+    animation: pulse-badge 0.5s infinite;
+  }
+
+  /* ─── ECG line decoration ─── */
+  .ecg-line {
+    height: 30px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    opacity: 0.4;
+  }
+
+  /* ─── Bottom panels ─── */
+  .bottom-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  .panel-header {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .panel-title {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .panel-body {
+    padding: 12px;
+    min-height: 200px;
+    max-height: 300px;
+    overflow-y: auto;
+  }
+
+  .panel-body::-webkit-scrollbar { width: 4px; }
+  .panel-body::-webkit-scrollbar-track { background: transparent; }
+  .panel-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  /* ─── Log stream ─── */
+  .log-entry {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 5px 6px;
+    border-radius: 3px;
+    margin-bottom: 3px;
+    display: flex;
+    gap: 10px;
+    color: var(--muted);
+    animation: fadeInLog 0.3s ease;
+  }
+
+  @keyframes fadeInLog {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .log-entry.critical { background: rgba(255,23,68,0.08); color: var(--vermelho); }
+  .log-entry.warning { color: var(--amarelo); }
+  .log-entry.queda { background: rgba(255,0,102,0.1); color: var(--emergencia); }
+
+  .log-ts { color: var(--muted); opacity: 0.6; white-space: nowrap; }
+
+  /* ─── Simulator ─── */
+  .sim-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-top: 16px;
+  }
+
+  .sim-header {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .sim-body {
+    padding: 16px 18px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+
+  .sim-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .sim-label {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 1px;
+  }
+
+  .sim-input {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    padding: 7px 10px;
+    border-radius: 5px;
+    width: 100%;
+    transition: border-color 0.2s;
+  }
+
+  .sim-input:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .sim-select {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 7px 10px;
+    border-radius: 5px;
+    width: 100%;
+  }
+
+  .sim-actions {
+    padding: 12px 18px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 1px;
+    padding: 8px 18px;
+    border-radius: 5px;
+    cursor: pointer;
+    border: none;
+    transition: all 0.2s;
+    text-transform: uppercase;
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    color: #000;
+    font-weight: 700;
+  }
+  .btn-primary:hover { background: #33d6ff; }
+
+  .btn-danger {
+    background: var(--vermelho);
+    color: #fff;
+    font-weight: 700;
+    animation: pulse-badge 1.5s infinite;
+  }
+
+  .btn-warn {
+    background: var(--laranja);
+    color: #fff;
+    font-weight: 700;
+  }
+
+  .btn-secondary {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+
+  .response-box {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 10px 18px;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    color: var(--verde);
+    min-height: 40px;
+    white-space: pre-wrap;
+    display: none;
+  }
+
+  .response-box.error { color: var(--vermelho); }
+  .response-box.visible { display: block; }
+
+  /* ─── Empty state ─── */
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 60px 20px;
+    color: var(--muted);
+    gap: 12px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    letter-spacing: 1px;
+  }
+
+  /* ─── Scrollbar global ─── */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-pulse">
+      <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="18" cy="18" r="17" stroke="#00c8ff" stroke-width="1.5" opacity="0.3"/>
+        <polyline points="2,18 8,18 11,8 15,28 19,13 22,23 25,18 34,18"
+          stroke="#00c8ff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div>
+      <div class="logo-text">Saude</div>
+      <div class="logo-sub">MONITORAMENTO CONTÍNUO</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="ws-status">
+      <div class="ws-dot" id="ws-dot"></div>
+      <span id="ws-label">DESCONECTADO</span>
+    </div>
+    <div class="time-display" id="clock">--:--:--</div>
+  </div>
+</header>
+
+<div id="alert-bar">
+  <div id="alert-list"></div>
+</div>
+
+<div class="main">
+
+  <!-- Stats row -->
+  <div class="stats-row">
+    <div class="stat-card">
+      <div class="stat-label">Total Pacientes</div>
+      <div class="stat-value" id="stat-total">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Estáveis</div>
+      <div class="stat-value green" id="stat-estavel">0</div>
+    </div>
+    <div class="stat-card atencao">
+      <div class="stat-label">Em Atenção</div>
+      <div class="stat-value orange" id="stat-atencao">0</div>
+    </div>
+    <div class="stat-card critico">
+      <div class="stat-label">Críticos</div>
+      <div class="stat-value red" id="stat-critico">0</div>
+    </div>
+    <div class="stat-card critico">
+      <div class="stat-label">Alertas Ativos</div>
+      <div class="stat-value red" id="stat-alertas">0</div>
+    </div>
+  </div>
+
+  <!-- Patients grid -->
+  <div class="section-header">
+    <div class="section-title">// Monitoramento em Tempo Real</div>
+    <div class="filter-tabs">
+      <button class="tab active" onclick="filtrar('todos', this)">Todos</button>
+      <button class="tab" onclick="filtrar('CRITICO', this)">Críticos</button>
+      <button class="tab" onclick="filtrar('ATENCAO', this)">Atenção</button>
+      <button class="tab" onclick="filtrar('ESTAVEL', this)">Estáveis</button>
+    </div>
+  </div>
+
+  <div id="patients-grid">
+    <div class="empty-state">
+      <div>⟳ Aguardando dados dos pacientes...</div>
+      <div>Conecte ao backend ou use o simulador abaixo</div>
+    </div>
+  </div>
+
+  <!-- Bottom panels -->
+  <div class="bottom-grid">
+    <div class="panel">
+      <div class="panel-header">
+        <span class="panel-title">// Log de Alertas</span>
+        <button class="btn btn-secondary" style="font-size:10px;padding:4px 10px;" onclick="limparLog()">Limpar</button>
+      </div>
+      <div class="panel-body" id="alert-log">
+        <div class="log-entry"><span class="log-ts">--:--:--</span><span>Aguardando eventos...</span></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <span class="panel-title">// Stream WebSocket</span>
+        <span id="ws-messages-count" style="font-family:var(--font-mono);font-size:10px;color:var(--muted);">0 msg</span>
+      </div>
+      <div class="panel-body" id="ws-log">
+        <div class="log-entry"><span class="log-ts">--:--:--</span><span>Aguardando conexão...</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Simulator -->
+  <div class="sim-panel">
+    <div class="sim-header">
+      <span class="panel-title">// Simulador de Pulseira IoT → POST /api/sinais-vitais</span>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted);">BACKEND:</span>
+        <input id="backend-url" type="text" class="sim-input"
+          style="width:260px;font-size:11px;padding:5px 8px;"
+          value="http://localhost:8080" placeholder="http://localhost:8080">
+      </div>
+    </div>
+    <div class="sim-body">
+      <div class="sim-group">
+        <label class="sim-label">Device ID</label>
+        <input id="s-device" class="sim-input" type="text" value="PULSEIRA-001">
+      </div>
+      <div class="sim-group">
+        <label class="sim-label">FR (resp/min)</label>
+        <input id="s-fr" class="sim-input" type="number" value="18">
+      </div>
+      <div class="sim-group">
+        <label class="sim-label">SpO2 (%)</label>
+        <input id="s-spo2" class="sim-input" type="number" value="96" step="0.5">
+      </div>
+      <div class="sim-group">
+        <label class="sim-label">PAS (mmHg)</label>
+        <input id="s-pas" class="sim-input" type="number" value="120">
+      </div>
+      <div class="sim-group">
+        <label class="sim-label">PAD (mmHg)</label>
+        <input id="s-pad" class="sim-input" type="number" value="80">
+      </div>
+      <div class="sim-group">
+        <label class="sim-label">FC (bpm)</label>
+        <input id="s-fc" class="sim-input" type="number" value="75">
+      </div>
+      <div class="sim-group">
+        <label class="sim-label">Temperatura (°C)</label>
+        <input id="s-temp" class="sim-input" type="number" value="36.8" step="0.1">
+      </div>
+      <div class="sim-group">
+        <label class="sim-label">Consciência (ACVPU)</label>
+        <select id="s-acvpu" class="sim-select">
+          <option value="A">A — Alert (Alerta)</option>
+          <option value="C">C — Confusion (Confusão)</option>
+          <option value="V">V — Voice (Responde a voz)</option>
+          <option value="P">P — Pain (Responde à dor)</option>
+          <option value="U">U — Unresponsive</option>
+        </select>
+      </div>
+      <div class="sim-group">
+        <label class="sim-label">Aceleração queda (m/s²)</label>
+        <input id="s-acel" class="sim-input" type="number" value="0.5" step="0.5">
+      </div>
+    </div>
+    <div class="sim-actions">
+      <button class="btn btn-primary" onclick="enviarLeitura()">▶ ENVIAR LEITURA</button>
+      <button class="btn btn-warn" onclick="simularDeteriorizacao()">⚠ SIMULAR DETERIORAÇÃO</button>
+      <button class="btn btn-danger" onclick="simularQueda()">🆘 SIMULAR QUEDA</button>
+      <button class="btn btn-secondary" onclick="iniciarStream()">⟳ AUTO-STREAM (5s)</button>
+      <button class="btn btn-secondary" onclick="pararStream()">■ PARAR STREAM</button>
+      <button class="btn btn-secondary" onclick="carregarPainel()">↻ ATUALIZAR PAINEL</button>
+    </div>
+    <div id="response-box" class="response-box"></div>
+  </div>
+
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+// SAUDE — Painel de Monitoramento
+// Integrado com backend Java Spring Boot via REST + WebSocket
+// ═══════════════════════════════════════════════════════════════
+
+let ws = null;
+let wsMessageCount = 0;
+let streamInterval = null;
+let patientData = {};
+let filtroAtivo = 'todos';
+let alertasAtivos = 0;
+
+function getBackendUrl() {
+  return document.getElementById('backend-url').value.replace(/\/$/, '');
+}
+
+// ─── Clock ────────────────────────────────────────────────────
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent =
+    now.toLocaleTimeString('pt-BR', { hour12: false });
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// ─── WebSocket ────────────────────────────────────────────────
+function conectarWS() {
+  const base = getBackendUrl().replace('http', 'ws');
+  const url = base + '/ws/monitor';
+
+  try {
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      setWsStatus('connected', 'CONECTADO');
+      addWsLog('info', 'Conexão WebSocket estabelecida: ' + url);
+    };
+
+    ws.onmessage = (evt) => {
+      wsMessageCount++;
+      document.getElementById('ws-messages-count').textContent = wsMessageCount + ' msg';
+      handleWsMessage(evt.data);
+      addWsLog('info', evt.data.substring(0, 120));
+    };
+
+    ws.onclose = () => {
+      setWsStatus('disconnected', 'DESCONECTADO');
+      addWsLog('warning', 'Conexão encerrada. Reconectando em 5s...');
+      setTimeout(conectarWS, 5000);
+    };
+
+    ws.onerror = () => {
+      setWsStatus('error', 'ERRO WS');
+      addWsLog('critical', 'Erro na conexão WebSocket. Backend está rodando?');
+    };
+
+  } catch(e) {
+    setWsStatus('error', 'ERRO');
+    addWsLog('critical', 'Falha ao conectar: ' + e.message);
+    setTimeout(conectarWS, 5000);
+  }
+}
+
+function setWsStatus(state, label) {
+  const dot = document.getElementById('ws-dot');
+  const lbl = document.getElementById('ws-label');
+  dot.className = 'ws-dot ' + (state === 'connected' ? 'connected' : state === 'error' ? 'error' : '');
+  lbl.textContent = label;
+}
+
+function handleWsMessage(raw) {
+  try {
+    const msg = JSON.parse(raw);
+
+    if (msg.type === 'SINAL_VITAL') {
+      updatePatientCard(msg);
+      updateStats();
+    } else if (msg.type === 'ALERTA') {
+      showAlert(msg);
+      addAlertLog(msg);
+      alertasAtivos++;
+      document.getElementById('stat-alertas').textContent = alertasAtivos;
+    }
+  } catch(e) { /* ignore */ }
+}
+
+// ─── Painel de pacientes ─────────────────────────────────────
+function updatePatientCard(sv) {
+  const id = sv.pacienteId || sv.deviceId;
+  patientData[id] = { ...patientData[id], ...sv, updatedAt: new Date() };
+  renderGrid();
+}
+
+function renderGrid() {
+  const grid = document.getElementById('patients-grid');
+  const entries = Object.values(patientData)
+    .filter(p => {
+      if (filtroAtivo === 'todos') return true;
+      if (filtroAtivo === 'CRITICO') return p.nivelRisco?.includes('CRITICO') || p.nivelRisco?.includes('QUEDA');
+      if (filtroAtivo === 'ATENCAO') return p.nivelRisco?.includes('LARANJA') || p.nivelRisco?.includes('AMARELO');
+      if (filtroAtivo === 'ESTAVEL') return p.nivelRisco?.includes('VERDE') || !p.nivelRisco;
+      return true;
+    })
+    .sort((a, b) => {
+      const order = { QUEDA_EMERGENCIA: 0, CRITICO_VERMELHO: 1, ALTO_LARANJA: 2, MEDIO_AMARELO: 3, BAIXO_VERDE: 4 };
+      return (order[a.nivelRisco] ?? 5) - (order[b.nivelRisco] ?? 5);
+    });
+
+  if (entries.length === 0) {
+    grid.innerHTML = `<div class="empty-state"><div>Nenhum paciente nesta categoria</div></div>`;
+    return;
+  }
+
+  grid.innerHTML = entries.map(p => cardHTML(p)).join('');
+}
+
+function cardHTML(p) {
+  const score = p.news2Score ?? '--';
+  const scoreClass = score === '--' ? '' :
+    score === 0 ? 'score-0' :
+    score <= 2 ? 'score-low' :
+    score <= 4 ? 'score-mid' :
+    score <= 6 ? 'score-high' : 'score-crit';
+
+  const risco = p.nivelRisco || 'BAIXO_VERDE';
+  const quedaHTML = p.quedaDetectada ? '<div class="queda-indicator">🆘 QUEDA</div>' : '';
+
+  const spo2Class = p.spo2 < 92 ? 'crit' : p.spo2 < 95 ? 'warn' : '';
+  const fcClass = p.freqCardiaca > 130 || p.freqCardiaca < 40 ? 'crit' :
+                  p.freqCardiaca > 110 || p.freqCardiaca < 50 ? 'warn' : '';
+  const pasClass = p.pas > 219 || p.pas < 90 ? 'crit' : p.pas < 110 ? 'warn' : '';
+  const tempClass = p.temperatura > 39 || p.temperatura < 35 ? 'crit' :
+                    p.temperatura > 38 || p.temperatura < 36 ? 'warn' : '';
+
+  const updatedAgo = p.updatedAt ? Math.round((Date.now() - p.updatedAt) / 1000) + 's' : '--';
+
+  return `
+  <div class="patient-card risco-${risco}" onclick="detalharPaciente('${p.pacienteId || p.deviceId}')">
+    ${quedaHTML}
+    <div class="card-header">
+      <div class="patient-info">
+        <div class="patient-name">${p.nomePaciente || p.deviceId || 'Paciente'}</div>
+        <div class="patient-meta">${p.leito || ''} • ${p.deviceId || ''}</div>
+      </div>
+      <div class="news2-badge">
+        <div class="news2-score ${scoreClass}">${score}</div>
+        <div class="news2-label">NEWS2</div>
+      </div>
+    </div>
+
+    <div class="card-vitals">
+      <div class="vital-cell">
+        <div class="vital-icon">🫁</div>
+        <div class="vital-val">${p.freqRespiratoria ?? '--'}</div>
+        <div class="vital-unit">resp/min</div>
+        <div class="vital-name">FR</div>
+      </div>
+      <div class="vital-cell">
+        <div class="vital-icon">🩸</div>
+        <div class="vital-val ${spo2Class}">${p.spo2 ?? '--'}%</div>
+        <div class="vital-unit">saturação</div>
+        <div class="vital-name">SpO2</div>
+      </div>
+      <div class="vital-cell">
+        <div class="vital-icon">❤️</div>
+        <div class="vital-val ${fcClass}">${p.freqCardiaca ?? '--'}</div>
+        <div class="vital-unit">bpm</div>
+        <div class="vital-name">FC</div>
+      </div>
+      <div class="vital-cell">
+        <div class="vital-icon">🌡️</div>
+        <div class="vital-val ${tempClass}">${p.temperatura ?? '--'}°</div>
+        <div class="vital-unit">Celsius</div>
+        <div class="vital-name">TEMP</div>
+      </div>
+    </div>
+
+    <div class="card-vitals" style="grid-template-columns: 1fr 1fr 1fr 1fr;">
+      <div class="vital-cell" style="grid-column: 1 / 3;">
+        <div class="vital-val ${pasClass}" style="font-size:13px;">${p.pas ?? '--'}/${p.pad ?? '--'}</div>
+        <div class="vital-unit">mmHg</div>
+        <div class="vital-name">PA sistólica/diastólica</div>
+      </div>
+      <div class="vital-cell" style="grid-column: 3 / 5;">
+        <div class="vital-val" style="font-size:13px;">${p.nivelConsciencia ?? 'A'}</div>
+        <div class="vital-unit">ACVPU</div>
+        <div class="vital-name">Consciência</div>
+      </div>
+    </div>
+
+    <div class="card-footer">
+      <span class="risco-pill pill-${risco}">${riscoLabel(risco)}</span>
+      <span class="last-update">↻ ${updatedAgo}</span>
+    </div>
+  </div>`;
+}
+
+function riscoLabel(r) {
+  const labels = {
+    BAIXO_VERDE: 'Estável',
+    MEDIO_AMARELO: 'Atenção',
+    ALTO_LARANJA: 'Alto Risco',
+    CRITICO_VERMELHO: 'Crítico',
+    QUEDA_EMERGENCIA: '🆘 Emergência'
+  };
+  return labels[r] || r;
+}
+
+function filtrar(status, btn) {
+  filtroAtivo = status;
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  btn.classList.add('active');
+  renderGrid();
+}
+
+function updateStats() {
+  const vals = Object.values(patientData);
+  document.getElementById('stat-total').textContent = vals.length;
+  document.getElementById('stat-estavel').textContent = vals.filter(p => p.nivelRisco?.includes('VERDE') || !p.nivelRisco).length;
+  document.getElementById('stat-atencao').textContent = vals.filter(p => p.nivelRisco?.includes('LARANJA') || p.nivelRisco?.includes('AMARELO')).length;
+  document.getElementById('stat-critico').textContent = vals.filter(p => p.nivelRisco?.includes('CRITICO') || p.nivelRisco?.includes('QUEDA')).length;
+}
+
+// ─── Alert bar ────────────────────────────────────────────────
+function showAlert(msg) {
+  const bar = document.getElementById('alert-bar');
+  const list = document.getElementById('alert-list');
+  bar.classList.add('active');
+  bar.style.display = 'block';
+
+  const item = document.createElement('div');
+  item.className = 'alert-item';
+  item.innerHTML = `
+    <span class="alert-badge badge-${msg.severidade}">${msg.severidade}</span>
+    <span class="alert-leito">${msg.leito || '?'}</span>
+    <span class="alert-msg">${msg.nomePaciente || ''} — ${msg.mensagem}</span>
+    <span class="alert-time">${new Date().toLocaleTimeString('pt-BR')}</span>
+    <button class="btn-ack" onclick="this.closest('.alert-item').remove(); verificarAlertBar()">ACK</button>
+  `;
+  list.insertBefore(item, list.firstChild);
+
+  // Limitar a 5 alertas visíveis
+  while (list.children.length > 5) list.removeChild(list.lastChild);
+
+  // Vibrar título
+  document.title = '🚨 ALERTA — Saude';
+  setTimeout(() => { document.title = 'Saude — Monitor de Sinais Vitais'; }, 3000);
+}
+
+function verificarAlertBar() {
+  const list = document.getElementById('alert-list');
+  if (list.children.length === 0) {
+    document.getElementById('alert-bar').classList.remove('active');
+  }
+}
+
+// ─── Logs ─────────────────────────────────────────────────────
+function addAlertLog(msg) {
+  const log = document.getElementById('alert-log');
+  const cls = msg.severidade === 'EMERGENCIA' ? 'critical' :
+              msg.severidade === 'URGENTE' ? 'warning' :
+              msg.tipoAlerta?.includes('QUEDA') ? 'queda' : '';
+
+  const entry = document.createElement('div');
+  entry.className = `log-entry ${cls}`;
+  entry.innerHTML = `
+    <span class="log-ts">${new Date().toLocaleTimeString('pt-BR')}</span>
+    <span>[${msg.leito || msg.nomePaciente || '?'}] ${msg.mensagem}</span>
+  `;
+  log.insertBefore(entry, log.firstChild);
+  while (log.children.length > 50) log.removeChild(log.lastChild);
+}
+
+function addWsLog(type, msg) {
+  const log = document.getElementById('ws-log');
+  const cls = type === 'critical' ? 'critical' : type === 'warning' ? 'warning' : '';
+  const entry = document.createElement('div');
+  entry.className = `log-entry ${cls}`;
+  entry.innerHTML = `
+    <span class="log-ts">${new Date().toLocaleTimeString('pt-BR')}</span>
+    <span>${msg}</span>
+  `;
+  log.insertBefore(entry, log.firstChild);
+  while (log.children.length > 30) log.removeChild(log.lastChild);
+}
+
+function limparLog() {
+  document.getElementById('alert-log').innerHTML =
+    '<div class="log-entry"><span class="log-ts">--:--:--</span><span>Log limpo.</span></div>';
+}
+
+// ─── Simulador ────────────────────────────────────────────────
+function getSimPayload() {
+  return {
+    deviceId: document.getElementById('s-device').value,
+    freqRespiratoria: parseInt(document.getElementById('s-fr').value),
+    spo2: parseFloat(document.getElementById('s-spo2').value),
+    suplementoO2: false,
+    pas: parseInt(document.getElementById('s-pas').value),
+    pad: parseInt(document.getElementById('s-pad').value),
+    freqCardiaca: parseInt(document.getElementById('s-fc').value),
+    temperatura: parseFloat(document.getElementById('s-temp').value),
+    nivelConsciencia: document.getElementById('s-acvpu').value,
+    aceleracaoQueda: parseFloat(document.getElementById('s-acel').value),
+    quedaFlag: false
+  };
+}
+
+async function enviarLeitura(payload = null) {
+  const body = payload || getSimPayload();
+  const url = getBackendUrl() + '/api/sinais-vitais';
+  const box = document.getElementById('response-box');
+  box.className = 'response-box visible';
+  box.textContent = 'Enviando...';
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    box.className = 'response-box visible';
+    box.textContent = JSON.stringify(data, null, 2);
+
+    // Atualizar card localmente se WS não disponível
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      const fakeMsg = {
+        type: 'SINAL_VITAL',
+        pacienteId: data.sinalVitalId,
+        deviceId: body.deviceId,
+        nomePaciente: body.deviceId,
+        leito: '?',
+        ...body,
+        news2Score: data.news2Score,
+        nivelRisco: data.nivelRisco,
+        quedaDetectada: data.quedaDetectada
+      };
+      updatePatientCard(fakeMsg);
+      updateStats();
+    }
+  } catch(e) {
+    box.className = 'response-box visible error';
+    box.textContent = '❌ Erro: ' + e.message + '\n\nVerifique se o backend está rodando em ' + getBackendUrl();
+  }
+}
+
+function simularDeteriorizacao() {
+  enviarLeitura({
+    deviceId: document.getElementById('s-device').value,
+    freqRespiratoria: 28,
+    spo2: 87,
+    suplementoO2: true,
+    pas: 88,
+    pad: 55,
+    freqCardiaca: 135,
+    temperatura: 39.4,
+    nivelConsciencia: 'C',
+    aceleracaoQueda: 1.0,
+    quedaFlag: false
+  });
+}
+
+function simularQueda() {
+  enviarLeitura({
+    deviceId: document.getElementById('s-device').value,
+    freqRespiratoria: 22,
+    spo2: 91,
+    suplementoO2: false,
+    pas: 80,
+    pad: 50,
+    freqCardiaca: 140,
+    temperatura: 36.5,
+    nivelConsciencia: 'U',
+    aceleracaoQueda: 22.5,
+    quedaFlag: true
+  });
+}
+
+function iniciarStream() {
+  if (streamInterval) return;
+  addWsLog('info', 'Stream automático iniciado (1 leitura a cada 5s)');
+  streamInterval = setInterval(() => {
+    const payload = getSimPayload();
+    // Adicionar variação aleatória pequena
+    payload.freqCardiaca = Math.max(40, Math.min(180, payload.freqCardiaca + Math.round((Math.random()-0.5)*10)));
+    payload.spo2 = Math.max(80, Math.min(100, payload.spo2 + (Math.random()-0.5)*2));
+    payload.temperatura = Math.max(33, Math.min(42, payload.temperatura + (Math.random()-0.5)*0.4));
+    enviarLeitura(payload);
+  }, 5000);
+}
+
+function pararStream() {
+  if (streamInterval) {
+    clearInterval(streamInterval);
+    streamInterval = null;
+    addWsLog('info', 'Stream automático parado');
+  }
+}
+
+// ─── Carregar painel via REST (fallback sem WS) ────────────────
+async function carregarPainel() {
+  try {
+    const res = await fetch(getBackendUrl() + '/api/sinais-vitais/painel');
+    if (!res.ok) throw new Error('Status ' + res.status);
+    const lista = await res.json();
+    lista.forEach(sv => {
+      const fakeMsg = {
+        type: 'SINAL_VITAL',
+        pacienteId: sv.paciente?.id,
+        deviceId: sv.deviceId,
+        nomePaciente: sv.paciente?.nome || sv.deviceId,
+        leito: sv.paciente?.numeroLeito || '?',
+        freqRespiratoria: sv.freqRespiratoria,
+        spo2: sv.spo2,
+        pas: sv.pas,
+        pad: sv.pad,
+        freqCardiaca: sv.freqCardiaca,
+        temperatura: sv.temperatura,
+        nivelConsciencia: sv.nivelConsciencia,
+        news2Score: sv.news2Score,
+        nivelRisco: sv.nivelRisco,
+        quedaDetectada: sv.quedaDetectada
+      };
+      updatePatientCard(fakeMsg);
+    });
+    updateStats();
+    addWsLog('info', `Painel carregado via REST: ${lista.length} pacientes`);
+  } catch(e) {
+    addWsLog('critical', 'Erro ao carregar painel: ' + e.message);
+  }
+
+  // Também carrega alertas ativos
+  try {
+    const res2 = await fetch(getBackendUrl() + '/api/alertas/ativos');
+    if (res2.ok) {
+      const alertas = await res2.json();
+      alertasAtivos = alertas.length;
+      document.getElementById('stat-alertas').textContent = alertasAtivos;
+    }
+  } catch(e) { /* ignora */ }
+}
+
+// ─── Init ────────────────────────────────────────────────────
+window.onload = () => {
+  conectarWS();
+  carregarPainel();
+
+  // Re-tentar conexão WS quando URL mudar
+  document.getElementById('backend-url').addEventListener('change', () => {
+    if (ws) ws.close();
+    conectarWS();
+    carregarPainel();
+  });
+
+  // Atualizar cards a cada 1s para o "X segundos atrás"
+  setInterval(renderGrid, 10000);
+};
+</script>
+</body>
+</html>
